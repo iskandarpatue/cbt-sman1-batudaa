@@ -3,34 +3,45 @@ import { Clock, AlertTriangle, ZoomIn, ZoomOut, X, LogOut, CheckCircle2, Chevron
 import { useNavigate } from 'react-router-dom';
 import { supabase } from './supabaseClient';
 
+const MAX_VIOLATIONS = 4; // 1-3 teguran, ke-4 selesai paksa otomatis
+
 export default function ExamCBT() {
   const navigate = useNavigate();
   const user = JSON.parse(localStorage.getItem('user') || '{}');
-  
+
   const [step, setStep] = useState('DASHBOARD');
   const [inputToken, setInputToken] = useState('');
   const [exam, setExam] = useState(null);
-  const [sessionId, setSessionId] = useState(null); 
-  
+  const [sessionId, setSessionId] = useState(null);
+
   const [questions, setQuestions] = useState([]);
   const [currentIdx, setCurrentIdx] = useState(0);
   const [answers, setAnswers] = useState({});
   const [doubtful, setDoubtful] = useState(new Set());
   const [timeLeft, setTimeLeft] = useState(3600);
-  
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [zoomedImg, setZoomedImg] = useState(null);
   const [zoomScale, setZoomScale] = useState(1);
   const [showQuestionGrid, setShowQuestionGrid] = useState(false);
-  
+
   const [checkDND, setCheckDND] = useState(false);
   const [checkOverlay, setCheckOverlay] = useState(false);
   const [checkFocus, setCheckFocus] = useState(false);
 
+  // State pelanggaran & teguran
+  const [violationCount, setViolationCount] = useState(0);
+  const [warningModal, setWarningModal] = useState('');
+  const [violationReason, setViolationReason] = useState('');
+
   const answersRef = useRef(answers);
   const questionsRef = useRef(questions);
   const idxRef = useRef(currentIdx);
+  const violationCountRef = useRef(0);
+  const lastViolationAtRef = useRef(0);
+  const isFinishingRef = useRef(false);
+  const finishExamFnRef = useRef(null);
 
   useEffect(() => { if (!user.id) navigate('/'); }, [user.id, navigate]);
   useEffect(() => { answersRef.current = answers; }, [answers]);
@@ -60,7 +71,7 @@ export default function ExamCBT() {
       const { data: resultData } = await supabase.from('exam_results').select('id').eq('user_id', user.id).eq('exam_id', examData.id).single();
       if (resultData) { alert('Anda sudah pernah mengerjakan ujian ini.'); setIsLoading(false); return; }
 
-      setExam(examData); setTimeLeft(examData.duration_minutes ? examData.duration_minutes * 60 : 3600); setStep('CHECKLIST'); 
+      setExam(examData); setTimeLeft(examData.duration_minutes ? examData.duration_minutes * 60 : 3600); setStep('CHECKLIST');
     } catch (err) { alert('Gagal terhubung.'); }
     setIsLoading(false);
   };
@@ -77,60 +88,35 @@ export default function ExamCBT() {
       });
       setQuestions(shuffledQuestions);
 
+      // Reset status pelanggaran setiap mulai ujian baru
+      violationCountRef.current = 0;
+      lastViolationAtRef.current = 0;
+      isFinishingRef.current = false;
+      setViolationCount(0);
+      setWarningModal('');
+      setViolationReason('');
+
       const { data: sessionData } = await supabase.from('live_sessions').upsert(
-        { user_id: user.id, exam_id: exam.id, status: 'mengerjakan', current_question_index: 0, last_active: new Date().toISOString() }, 
+        { user_id: user.id, exam_id: exam.id, status: 'mengerjakan', current_question_index: 0, last_active: new Date().toISOString() },
         { onConflict: 'user_id,exam_id' }
       ).select();
       if (sessionData) setSessionId(sessionData[0].id);
 
       const elem = document.documentElement;
       if (elem.requestFullscreen) elem.requestFullscreen().catch(()=>{});
-      setStep('EXAM'); 
+      setStep('EXAM');
     } catch (err) { alert('Gagal menyiapkan ujian.'); setStep('DASHBOARD'); }
     setIsLoading(false);
   };
 
-  useEffect(() => {
-    if (step !== 'EXAM' || isSubmitting) return;
-
-    const pingTimer = setInterval(async () => {
-      if (sessionId) {
-        const { data } = await supabase.from('live_sessions').update({ 
-          current_question_index: idxRef.current, last_active: new Date().toISOString() 
-        }).eq('id', sessionId).select('status').single();
-        
-        if (data && data.status === 'dikeluarkan') {
-           alert('PENGUMUMAN PENTING:\nAnda telah dikeluarkan secara paksa dari ruang ujian oleh Pengawas/Guru.');
-           await supabase.from('live_sessions').delete().eq('id', sessionId); 
-           if (document.exitFullscreen && document.fullscreenElement) document.exitFullscreen().catch(()=>{});
-           setExam(null); setInputToken(''); setAnswers({}); setSessionId(null); setStep('DASHBOARD');
-        }
-      }
-    }, 10000);
-
-    const handlePelanggaran = () => { alert('⚠️ PERINGATAN KECURANGAN!\nAnda keluar dari ujian.'); handleSelesaiUjian(true); };
-    const handleVisibilityChange = () => { if (document.hidden) handlePelanggaran(); };
-    const handleFullscreenChange = () => { if (!document.fullscreenElement && !document.webkitIsFullScreen) handlePelanggaran(); };
-
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    document.addEventListener("fullscreenchange", handleFullscreenChange);
-    document.addEventListener("webkitfullscreenchange", handleFullscreenChange);
-    
-    const timerId = setInterval(() => {
-      setTimeLeft((prev) => { if (prev <= 1) { clearInterval(timerId); handleSelesaiUjian(true); return 0; } return prev - 1; });
-    }, 1000);
-
-    return () => {
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-      document.removeEventListener("fullscreenchange", handleFullscreenChange);
-      document.removeEventListener("webkitfullscreenchange", handleFullscreenChange);
-      clearInterval(timerId); clearInterval(pingTimer);
-    };
-  }, [step, isSubmitting, sessionId]);
-
-  const handleSelesaiUjian = async (isForced = false) => {
+  const handleSelesaiUjian = async (isForced = false, reasonText = '') => {
+    if (isFinishingRef.current) return;
     if (!isForced) { if (!window.confirm('Akhiri ujian?')) return; }
+    isFinishingRef.current = true;
     setIsSubmitting(true);
+    setWarningModal('');
+    if (reasonText) setViolationReason(reasonText);
+
     let totalSkorSiswa = 0; let totalSkorMaksimal = 0;
     const currentQ = questionsRef.current; const currentA = answersRef.current;
 
@@ -142,12 +128,12 @@ export default function ExamCBT() {
         const isAnsEmptyObj = typeof ans === 'object' && ans !== null && Object.keys(ans).length === 0;
 
         if (ans && !isAnsEmptyArray && !isAnsEmptyObj) {
-          if (q.type === 'PG') { if (ans === q.correct_answer) obtainedScore = maxScore; } 
+          if (q.type === 'PG') { if (ans === q.correct_answer) obtainedScore = maxScore; }
           else if (q.type === 'PGK') {
             const ansArray = Array.isArray(ans) ? ans : []; const correctArray = q.correct_answer || [];
             let c = 0, w = 0; ansArray.forEach(val => { if (correctArray.includes(val)) c++; else w++; });
             let ratio = (c - w) / correctArray.length; if (ratio < 0) ratio = 0; obtainedScore = ratio * maxScore;
-          } 
+          }
           else if (q.type === 'BS') {
             const ansObj = ans || {}; let c = 0; const correctArr = q.correct_answer || [];
             correctArr.forEach((kunci, i) => { if (ansObj[i] === kunci) c++; }); obtainedScore = (c / correctArr.length) * maxScore;
@@ -161,7 +147,7 @@ export default function ExamCBT() {
         totalSkorSiswa += obtainedScore;
       }
     });
-    
+
     const skorAkhir = totalSkorMaksimal > 0 ? (totalSkorSiswa / totalSkorMaksimal) * 100 : 0;
 
     await supabase.from('exam_results').insert([{ user_id: user.id, exam_id: exam.id, answers: currentA, score: skorAkhir.toFixed(2) }]);
@@ -169,6 +155,97 @@ export default function ExamCBT() {
     if (document.exitFullscreen && document.fullscreenElement) document.exitFullscreen().catch(()=>{});
 
     setStep('SELESAI'); setIsSubmitting(false);
+  };
+
+  finishExamFnRef.current = handleSelesaiUjian;
+
+  useEffect(() => {
+    if (step !== 'EXAM' || isSubmitting) return;
+
+    const pingTimer = setInterval(async () => {
+      if (sessionId) {
+        const { data } = await supabase.from('live_sessions').update({
+          current_question_index: idxRef.current, last_active: new Date().toISOString()
+        }).eq('id', sessionId).select('status').single();
+
+        if (data && data.status === 'dikeluarkan') {
+           isFinishingRef.current = true;
+           alert('PENGUMUMAN PENTING:\nAnda telah dikeluarkan secara paksa dari ruang ujian oleh Pengawas/Guru.');
+           await supabase.from('live_sessions').delete().eq('id', sessionId);
+           if (document.exitFullscreen && document.fullscreenElement) document.exitFullscreen().catch(()=>{});
+           setExam(null); setInputToken(''); setAnswers({}); setSessionId(null); setStep('DASHBOARD');
+        }
+      }
+    }, 10000);
+
+    const recordPelanggaran = (sourceLabel = 'membuka aplikasi lain atau jendela mengambang') => {
+      if (isFinishingRef.current) return;
+
+      const now = Date.now();
+      // Cegah 1 perpindahan layar terhitung ganda dalam waktu berdekatan
+      if (now - lastViolationAtRef.current < 1500) return;
+      lastViolationAtRef.current = now;
+
+      const nextCount = violationCountRef.current + 1;
+      violationCountRef.current = nextCount;
+      setViolationCount(nextCount);
+
+      if (nextCount < MAX_VIOLATIONS) {
+        setWarningModal(
+          `Teguran ke-${nextCount} dari 3: Terdeteksi keluar dari layar ujian / ${sourceLabel}. Jika melakukan pelanggaran ke-4, ujian akan langsung diselesaikan secara otomatis!`
+        );
+      } else {
+        const msg = 'Anda melanggar dengan membuka aplikasi lain.';
+        setViolationReason(msg);
+        finishExamFnRef.current?.(true, msg);
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        recordPelanggaran('membuka aplikasi lain atau beralih tab');
+      }
+    };
+
+    const handleWindowBlur = () => {
+      setTimeout(() => {
+        if (!document.hasFocus() && !isFinishingRef.current) {
+          recordPelanggaran('membuka jendela mengambang atau aplikasi lain');
+        }
+      }, 150);
+    };
+
+    const handleFullscreenChange = () => {
+      const isFull = Boolean(document.fullscreenElement || document.webkitIsFullScreen);
+      if (!isFull && !isFinishingRef.current) {
+        recordPelanggaran('keluar dari mode layar penuh');
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("blur", handleWindowBlur);
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+    document.addEventListener("webkitfullscreenchange", handleFullscreenChange);
+
+    const timerId = setInterval(() => {
+      setTimeLeft((prev) => { if (prev <= 1) { clearInterval(timerId); finishExamFnRef.current?.(true, 'Waktu ujian telah habis.'); return 0; } return prev - 1; });
+    }, 1000);
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("blur", handleWindowBlur);
+      document.removeEventListener("fullscreenchange", handleFullscreenChange);
+      document.removeEventListener("webkitfullscreenchange", handleFullscreenChange);
+      clearInterval(timerId); clearInterval(pingTimer);
+    };
+  }, [step, isSubmitting, sessionId]);
+
+  const handleAcknowledgeWarning = () => {
+    setWarningModal('');
+    const elem = document.documentElement;
+    if (elem.requestFullscreen && !document.fullscreenElement) {
+      elem.requestFullscreen().catch(() => {});
+    }
   };
 
   const toggleDoubt = () => {
@@ -186,7 +263,7 @@ export default function ExamCBT() {
     return (
       <div className="min-h-screen bg-[#e9ecef] flex items-center justify-center p-4 font-sans select-none relative">
         <div className="w-full max-w-xl bg-white rounded-lg shadow-xl overflow-hidden relative">
-          
+
           {/* Header Biru */}
           <div className="bg-[#1e40af] p-4 text-white flex justify-between items-center shadow-sm relative z-10">
             <h2 className="font-bold tracking-wide">KONFIRMASI DATA PESERTA</h2>
@@ -194,9 +271,9 @@ export default function ExamCBT() {
           </div>
 
           <div className="p-6 md:p-8 relative z-10 bg-white">
-            
+
             <form onSubmit={cariUjian} className="space-y-6">
-              
+
               <div className="space-y-4">
                 {/* Kode Peserta / Username */}
                 <div>
@@ -221,10 +298,10 @@ export default function ExamCBT() {
                 {/* Token (Tengah & Menonjol) */}
                 <div>
                   <label className="block text-[11px] font-bold text-blue-600 uppercase tracking-wider mb-1">Token Ujian</label>
-                  <input 
-                    type="text" required placeholder="Ketikkan token di sini" 
+                  <input
+                    type="text" required placeholder="Ketikkan token di sini"
                     className="w-full p-4 bg-blue-50 border border-blue-200 rounded text-center text-xl font-mono font-black uppercase tracking-[0.3em] text-blue-900 focus:outline-none focus:border-blue-500 focus:bg-white transition-colors placeholder:font-sans placeholder:tracking-normal placeholder:text-sm placeholder:font-medium placeholder:text-gray-400"
-                    value={inputToken} onChange={(e) => setInputToken(e.target.value)} maxLength={6} 
+                    value={inputToken} onChange={(e) => setInputToken(e.target.value)} maxLength={6}
                   />
                 </div>
               </div>
@@ -256,7 +333,7 @@ export default function ExamCBT() {
           <div className="space-y-3">
             <label className="flex items-start gap-3 p-3 bg-white border rounded-lg cursor-pointer"><input type="checkbox" checked={checkDND} onChange={(e) => setCheckDND(e.target.checked)} className="w-5 h-5 accent-blue-600" /><span className="text-sm font-medium text-gray-800">Aktifkan Jangan Ganggu (DND)</span></label>
             <label className="flex items-start gap-3 p-3 bg-white border rounded-lg cursor-pointer"><input type="checkbox" checked={checkOverlay} onChange={(e) => setCheckOverlay(e.target.checked)} className="w-5 h-5 accent-blue-600" /><span className="text-sm font-medium text-gray-800">Matikan Bola Pintas/Jendela Mengambang</span></label>
-            <label className="flex items-start gap-3 p-3 bg-white border rounded-lg cursor-pointer"><input type="checkbox" checked={checkFocus} onChange={(e) => setCheckFocus(e.target.checked)} className="w-5 h-5 accent-blue-600" /><span className="text-sm font-medium text-gray-800">Ujian tertutup otomatis jika layar terbelah.</span></label>
+            <label className="flex items-start gap-3 p-3 bg-white border rounded-lg cursor-pointer"><input type="checkbox" checked={checkFocus} onChange={(e) => setCheckFocus(e.target.checked)} className="w-5 h-5 accent-blue-600" /><span className="text-sm font-medium text-gray-800">Teguran 3x jika pindah layar, pelanggaran ke-4 ujian selesai otomatis.</span></label>
           </div>
         </div>
         <button onClick={siapkanSoal} disabled={!isReadyToStart || isLoading} className={`w-full max-w-md px-4 py-4 font-black text-white rounded-lg shadow-xl text-lg ${isReadyToStart ? 'bg-blue-600 hover:bg-blue-700' : 'bg-gray-400'}`}>SAYA SIAP MULAI</button>
@@ -271,9 +348,16 @@ export default function ExamCBT() {
         <div className="bg-white p-8 md:p-12 rounded-2xl shadow-2xl max-w-lg w-full text-center border-t-8 border-green-600">
           <div className="w-24 h-24 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-6 shadow-inner"><CheckCircle2 size={50} className="text-green-600" /></div>
           <h2 className="text-3xl font-black text-gray-800 mb-4 tracking-tight">Ujian Selesai!</h2>
-          <p className="text-gray-600 font-medium bg-gray-50 p-6 rounded-lg border">Silakan tunggu arahan dari Guru Selanjutnya.</p>
+          {violationReason ? (
+            <div className="text-red-900 font-bold bg-red-50 border-2 border-red-400 p-5 rounded-xl mb-4 space-y-1">
+              <p className="text-base">{violationReason}</p>
+              <p className="text-xs text-red-700">Ujian telah ditutup dan disimpan secara otomatis.</p>
+            </div>
+          ) : (
+            <p className="text-gray-600 font-medium bg-gray-50 p-6 rounded-lg border">Silakan tunggu arahan dari Guru Selanjutnya.</p>
+          )}
         </div>
-        <button onClick={() => { setExam(null); setInputToken(''); setAnswers({}); handleLogout(); }} className="mt-8 px-6 py-4 bg-blue-700 text-white font-bold rounded-xl shadow-lg hover:bg-blue-800 flex items-center gap-3"><LogOut size={22} /> KEMBALI KE LOGIN</button>
+        <button onClick={() => { setExam(null); setInputToken(''); setAnswers({}); setViolationReason(''); handleLogout(); }} className="mt-8 px-6 py-4 bg-blue-700 text-white font-bold rounded-xl shadow-lg hover:bg-blue-800 flex items-center gap-3"><LogOut size={22} /> KEMBALI KE LOGIN</button>
       </div>
     );
   }
@@ -281,6 +365,29 @@ export default function ExamCBT() {
   // ==== UI: ANBK STYLE ====
   return (
     <div className="flex flex-col h-[100dvh] bg-[#f0f2f5] font-sans select-none overflow-hidden relative">
+      {/* Modal Teguran Pelanggaran (1x - 3x) */}
+      {warningModal && (
+        <div className="fixed inset-0 z-[9999] bg-black bg-opacity-80 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border-t-8 border-red-600 text-center space-y-4">
+            <div className="w-16 h-16 bg-red-100 text-red-600 rounded-full flex items-center justify-center mx-auto">
+              <AlertTriangle size={34} />
+            </div>
+            <h3 className="text-xl font-black text-red-700">PERINGATAN PELANGGARAN</h3>
+            <p className="text-sm font-bold text-gray-800 leading-relaxed">{warningModal}</p>
+            <div className="text-xs font-mono font-bold bg-red-50 text-red-800 py-2 px-3 rounded-lg border border-red-200">
+              Jumlah Pelanggaran: {violationCount} / 3 Batas Teguran (Ke-4 Selesai Otomatis)
+            </div>
+            <button
+              type="button"
+              onClick={handleAcknowledgeWarning}
+              className="w-full py-3 bg-red-600 hover:bg-red-700 text-white font-black rounded-xl shadow-md transition-colors"
+            >
+              SAYA MENGERTI & LANJUTKAN UJIAN
+            </button>
+          </div>
+        </div>
+      )}
+
       {zoomedImg && (
         <div className="fixed inset-0 z-[9999] bg-black bg-opacity-95 flex flex-col items-center justify-center p-4">
           <div className="absolute top-4 right-4 flex gap-3 z-50">
@@ -300,6 +407,11 @@ export default function ExamCBT() {
           <div><h1 className="text-sm md:text-lg font-bold leading-tight truncate max-w-[150px] md:max-w-[300px]">{exam.title}</h1><p className="text-[10px] md:text-xs text-blue-200 font-medium">Ujian Berbasis Komputer</p></div>
         </div>
         <div className="flex items-center gap-3">
+          {violationCount > 0 && (
+            <span className="bg-red-600 text-white text-[10px] md:text-xs font-black px-2.5 py-1 rounded-full border border-red-300">
+              Teguran: {violationCount}/3
+            </span>
+          )}
           <div className="hidden md:flex items-center gap-2 text-sm bg-blue-800 px-3 py-1.5 rounded-full border border-blue-700"><div className="w-2 h-2 bg-green-400 rounded-full animate-pulse"></div><span className="font-semibold">{user.name}</span></div>
           <button onClick={() => window.confirm('Anda tidak bisa logout saat ujian berlangsung!')} className="p-2 md:hidden bg-blue-800 rounded"><Menu size={20}/></button>
         </div>
