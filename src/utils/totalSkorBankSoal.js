@@ -1,9 +1,8 @@
 export function hitungTotalSkorBankSoal(questions = [], examId) {
   return questions
-    .filter((soal) => soal.exam_id === examId)
+    .filter((soal) => !examId || String(soal.exam_id) === String(examId))
     .reduce((total, soal) => {
-      // Sesuaikan nama kolom skor/bobot jika berbeda dari `points` / `bobot` / `score`
-      const nilai = Number(soal.points ?? soal.bobot ?? soal.score ?? 1);
+      const nilai = Number(soal.bobot ?? soal.points ?? soal.score ?? 1);
       return total + (Number.isFinite(nilai) ? nilai : 0);
     }, 0);
 }
