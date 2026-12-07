@@ -3,6 +3,7 @@ import { supabase } from './supabaseClient';
 import { useNavigate } from 'react-router-dom';
 import { FileText, Users, PlusCircle, CheckCircle, XCircle, AlertTriangle, Edit, Trash2, UserPlus, BarChart2, Upload, Download, Menu, X, ShieldCheck, LogOut, Printer, Filter, Key, Activity, Calendar, Clock as ClockIcon, RefreshCw, XSquare } from 'lucide-react';
 import JoditEditor from 'jodit-react';
+import { hitungTotalSkorBankSoal } from './utils/totalSkorBankSoal';
 
 export default function Admin() {
   const navigate = useNavigate();
@@ -428,7 +429,6 @@ export default function Admin() {
          <div className="flex items-center gap-2"><div className="w-8 h-8 bg-indigo-600 rounded-lg flex items-center justify-center shadow-inner"><ShieldCheck className="text-white" size={20}/></div><h1 className="font-black text-gray-800">CBT Admin</h1></div>
          <button onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)} className="p-2 text-gray-600 bg-gray-100 rounded-lg">{isMobileMenuOpen ? <X size={20}/> : <Menu size={20}/>}</button>
       </div>
-
       <div className={`w-full md:w-64 bg-white border-r shadow-sm shrink-0 flex-col h-screen md:sticky md:top-0 print:hidden transition-all duration-300 absolute md:relative z-20 ${isMobileMenuOpen ? 'flex left-0' : 'hidden md:flex'}`}>
         <div className="p-6 border-b hidden md:block">
           <div className="flex items-center gap-3">
@@ -436,15 +436,12 @@ export default function Admin() {
              <div><h1 className="text-base font-black text-gray-800 leading-tight">Portal Ujian</h1><p className="text-[10px] text-gray-500 font-bold uppercase">SMAN 1 Batudaa Pantai</p></div>
           </div>
         </div>
-
         <div className="p-4 flex-1 space-y-2 overflow-y-auto">
           <NavItem id="jadwal" icon={Key} label="Jadwal & Token" />
           <NavItem id="pantau" icon={Activity} label="Pantau Peserta" />
           <NavItem id="hasil" icon={BarChart2} label="Analisis Hasil" />
-
           {/* Bank Soal tersedia untuk Admin DAN Guru */}
           <NavItem id="soal" icon={FileText} label="Bank Soal" />
-
           {loggedInUser.role === 'admin' && (
             <>
               <NavItem id="siswa" icon={Users} label="Akun Siswa" />
@@ -452,7 +449,6 @@ export default function Admin() {
             </>
           )}
         </div>
-
         <div className="p-4 border-t bg-gray-50">
            <div className="mb-3 px-2 hidden md:block"><p className="font-bold text-sm text-gray-800">{loggedInUser.name}</p><p className="text-xs text-gray-500 font-semibold">{loggedInUser.role === 'admin' ? 'Administrator' : 'Pengawas/Guru'}</p></div>
            <button onClick={() => { localStorage.removeItem('user'); navigate('/'); }} className="w-full p-2.5 bg-red-50 text-red-600 rounded-lg hover:bg-red-100 font-bold flex items-center justify-center gap-2 border border-red-200"><LogOut size={16}/> Keluar</button>
@@ -460,7 +456,6 @@ export default function Admin() {
       </div>
 
       <div className="flex-1 p-4 md:p-10 overflow-y-auto print:p-0 print:overflow-visible">
-
         {/* === TAB 1: JADWAL & TOKEN === */}
         {activeTab === 'jadwal' && (
           <div className="max-w-5xl mx-auto space-y-6">
@@ -552,7 +547,6 @@ export default function Admin() {
                <div><h2 className="text-2xl font-black text-gray-800 flex items-center gap-2"><Activity className="text-indigo-600"/> Live Proktor</h2><p className="text-gray-500 font-medium">Pantau dan kelola aktivitas peserta ujian.</p></div>
                <button onClick={() => { if(activeProctorExam) fetchLiveSessions(activeProctorExam); }} className="w-full md:w-auto px-4 py-2 bg-white border shadow-sm rounded-lg font-bold text-sm text-gray-700 flex items-center justify-center gap-2 hover:bg-gray-50"><RefreshCw size={16}/> Segarkan Data</button>
             </div>
-
             <div className="bg-white p-5 rounded-2xl shadow-sm border border-gray-200">
                <label className="block text-sm font-bold text-gray-700 mb-2">Pilih Ujian yang Sedang Berlangsung:</label>
                <select value={activeProctorExam || ''} onChange={(e) => setActiveProctorExam(e.target.value)} className="w-full p-3 border-2 border-indigo-200 rounded-xl outline-none focus:border-indigo-500 font-bold text-indigo-900 bg-indigo-50 cursor-pointer text-base md:text-lg">
@@ -560,7 +554,6 @@ export default function Admin() {
                  {exams.map(ex => <option key={ex.id} value={ex.id}>{ex.title} (Kelas: {ex.target_kelas || 'Semua'})</option>)}
                </select>
             </div>
-
             {activeProctorExam && (
               <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
                 <div className="p-4 bg-gray-50 border-b flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
@@ -582,7 +575,6 @@ export default function Admin() {
                         const isDone = sess.status === 'selesai';
                         let dotColor = 'bg-green-500 animate-pulse'; let statusLabel = 'Sedang Mengerjakan';
                         if (isDone) { dotColor = 'bg-blue-500'; statusLabel = 'Telah Selesai'; } else if (isOffline) { dotColor = 'bg-red-500'; statusLabel = 'Offline / Terputus'; }
-
                         return (
                           <tr key={sess.id} className="hover:bg-indigo-50/30 transition-colors">
                             <td className="p-4 font-bold text-gray-800">{sess.users?.name} <span className="block text-[10px] text-gray-400 font-mono font-normal">{sess.users?.username}</span></td>
@@ -627,9 +619,7 @@ export default function Admin() {
                   <button onClick={unduhLaporanKlasikalWord} className="px-3 py-2 bg-indigo-800 text-white rounded font-bold hover:bg-indigo-900 flex items-center gap-1 text-sm"><FileText size={16}/> Ekspor Word</button>
                 </div>
               </div>
-
               <div className="hidden print:block text-center mb-6"><h2 className="text-2xl font-bold">LAPORAN HASIL UJIAN CBT</h2><p className="text-lg">Mata Pelajaran: {exams.find(e => String(e.id) === String(activeExamId))?.title || '-'}</p><hr className="border-black mt-2"/></div>
-
               {showAnalisisKelas && (
                 <div className="mb-8 p-6 bg-purple-50 border border-purple-200 rounded-xl print:border-none print:p-0 print:bg-transparent print:mb-4">
                   <h3 className="text-xl font-bold text-purple-900 mb-6 border-b border-purple-200 pb-2 print:text-black">A. Analisis Butir Soal Keseluruhan (Total Peserta: {results.length})</h3>
@@ -645,14 +635,11 @@ export default function Admin() {
                             else if (q.type === 'BS') { const aO = studentAns || {}; let c = 0; q.correct_answer.forEach((k, i) => { if (aO[i] === k) c++; }); obtainedScore = (c / q.correct_answer.length) * maxScore; }
                             else if (q.type === 'IS') { if (String(studentAns).trim().toLowerCase() === String(q.correct_answer).trim().toLowerCase()) obtainedScore = maxScore; }
                             else if (q.type === 'M') { const aM = studentAns || {}; let c = 0; q.correct_answer.forEach((k, i) => { if (aM[i] === k) c++; }); obtainedScore = (c / q.correct_answer.length) * maxScore; }
-
                             if (q.type === 'U') { kosong++; } else { if (obtainedScore >= maxScore * 0.99) benarPenuh++; else if (obtainedScore > 0) benarParsial++; else salah++; }
                           }
                         });
-
                         const totalSiswa = results.length; const p1 = totalSiswa ? Math.round((benarPenuh / totalSiswa) * 100) : 0; const bp = totalSiswa ? Math.round((benarParsial / totalSiswa) * 100) : 0; const p2 = p1 + bp; const ps = totalSiswa ? Math.round((salah / totalSiswa) * 100) : 0; const p3 = p2 + ps; let pk = totalSiswa ? (100 - p1 - bp - ps) : 0; if (pk < 0) pk = 0;
                         const conicGradient = `conic-gradient(#22c55e 0% ${p1}%, #eab308 ${p1}% ${p2}%, #ef4444 ${p2}% ${p3}%, #9ca3af ${p3}% 100%)`;
-
                         return (
                           <div key={q.id} className="p-5 bg-white border rounded-xl shadow-sm print:shadow-none print:border-black print:break-inside-avoid">
                             <div className="flex justify-between items-center mb-4 border-b pb-3 print:border-black"><span className="font-bold text-lg print:text-base">Soal No. {idx + 1} <span className="text-sm font-normal text-gray-500 print:text-gray-800">({q.type} - Bobot: {maxScore})</span></span><span className={`text-xs font-bold px-3 py-1 rounded-full print:border print:border-black ${q.type === 'U' ? 'bg-gray-100 text-gray-600' : 'bg-indigo-100 text-indigo-800'}`}>{q.type === 'U' ? 'Manual Check' : 'Auto-Grade'}</span></div>
@@ -679,7 +666,6 @@ export default function Admin() {
                   )}
                 </div>
               )}
-
               <div className="overflow-x-auto border rounded-lg mt-4 print:border-none print:mt-0">
                 <h3 className="hidden print:block text-xl font-bold mb-2">B. Daftar Nilai Siswa (Skala 100)</h3>
                 <table className="w-full text-left border-collapse text-sm md:text-base print:border print:border-black">
@@ -714,7 +700,6 @@ export default function Admin() {
                 <div className="flex gap-2 items-center"><button onClick={() => window.print()} className="px-4 py-2 bg-green-600 text-white font-bold rounded shadow hover:bg-green-700 flex items-center gap-2"><Printer size={16}/> Cetak</button><button onClick={() => unduhAnalisisIndividuWord(selectedResult)} className="px-4 py-2 bg-indigo-800 text-white font-bold rounded shadow hover:bg-indigo-900 flex items-center gap-2"><FileText size={16}/> Ekspor Word</button><button onClick={() => setSelectedResult(null)} className="ml-2 text-red-500 hover:bg-red-50 p-2 rounded-full font-bold"><X size={24}/></button></div>
               </div>
               <div className="hidden print:block text-center mb-6"><h2 className="text-2xl font-bold">LEMBAR EVALUASI SISWA</h2><p className="text-lg">Mata Pelajaran: {exams.find(e => String(e.id) === String(activeExamId))?.title || '-'}</p><hr className="border-black my-4"/><table className="w-full text-left font-bold text-lg mb-6"><tbody><tr><td width="20%">Nama Siswa</td><td>: {selectedResult.users?.name}</td><td rowSpan="2" className="text-right text-3xl">Nilai: {selectedResult.score}</td></tr><tr><td>Kelas</td><td>: {selectedResult.users?.kelas || '-'}</td></tr></tbody></table></div>
-
               <div className="space-y-6 print:space-y-4">
                 {questions.map((q, idx) => {
                   const studentAns = selectedResult.answers[q.id]; const maxScore = parseInt(q.bobot) || 1; let obtainedScore = 0; let displayStudentAns = studentAns;
@@ -725,13 +710,11 @@ export default function Admin() {
                     else if (q.type === 'IS') { if (String(studentAns).trim().toLowerCase() === String(q.correct_answer).trim().toLowerCase()) obtainedScore = maxScore; }
                     else if (q.type === 'M') { const aM = studentAns || {}; let c = 0; q.correct_answer.forEach((k, i) => { if (aM[i] === k) c++; }); obtainedScore = (c / q.correct_answer.length) * maxScore; displayStudentAns = q.options.map((opt, i) => `${opt} ➜ ${aM[i] || '-'}`).join(' | '); }
                   }
-
                   let boxBorder = 'border-red-300 bg-red-50'; let statusIcon = <XCircle size={18} className="text-red-600 shrink-0 print:hidden"/>; let badge = <span className="text-xs font-bold bg-red-100 text-red-800 px-2 py-0.5 rounded border border-red-300 print:text-black print:border-black">Skor: 0 / {maxScore}</span>;
                   if (q.type === 'U') { boxBorder = 'border-blue-300 bg-blue-50'; statusIcon = <CheckCircle size={18} className="text-blue-600 shrink-0 print:hidden"/>; badge = <span className="text-xs font-bold bg-blue-100 text-blue-800 px-2 py-0.5 rounded border border-blue-300 print:text-black print:border-black">Menunggu Koreksi</span>; }
                   else if (!studentAns || (Array.isArray(studentAns) && studentAns.length === 0)) { badge = <span className="text-xs font-bold bg-gray-200 text-gray-800 px-2 py-0.5 rounded border border-gray-400 print:text-black print:border-black">Kosong (Skor: 0 / {maxScore})</span>; }
                   else if (obtainedScore >= maxScore * 0.99) { boxBorder = 'border-green-300 bg-green-50'; statusIcon = <CheckCircle size={18} className="text-green-600 shrink-0 print:hidden"/>; badge = <span className="text-xs font-bold bg-green-100 text-green-800 px-2 py-0.5 rounded border border-green-300 print:text-black print:border-black">Skor: {maxScore} / {maxScore} (Sempurna)</span>; }
                   else if (obtainedScore > 0) { boxBorder = 'border-yellow-300 bg-yellow-50'; statusIcon = <AlertTriangle size={18} className="text-yellow-600 shrink-0 print:hidden"/>; badge = <span className="text-xs font-bold bg-yellow-100 text-yellow-800 px-2 py-0.5 rounded border border-yellow-400 print:text-black print:border-black">Skor: {Number(obtainedScore.toFixed(2))} / {maxScore} (Parsial)</span>; }
-
                   let keyStr = ""; if (q.type === 'BS') keyStr = q.options.map((opt, i) => `${opt} (${q.correct_answer[i]})`).join(', '); else if (q.type === 'M') keyStr = q.options.map((opt, i) => `${opt} ➜ ${q.correct_answer[i]}`).join('  |  '); else if (Array.isArray(q.correct_answer)) keyStr = q.correct_answer.join(', '); else keyStr = q.correct_answer;
                   return (
                     <div key={q.id} className={`p-4 md:p-5 border rounded-lg ${boxBorder} print:bg-transparent print:border-black print:break-inside-avoid`}><div className="flex gap-2 font-semibold text-gray-800 border-b pb-3 mb-3 print:border-black"><span>{idx + 1}.</span><div className="w-full"><div className="flex justify-between items-center w-full mb-2"><span className="text-xs font-bold text-gray-500 print:text-black">Tipe: {q.type}</span>{badge}</div><div className="prose max-w-none text-sm md:text-base print:text-black" dangerouslySetInnerHTML={{ __html: q.content }} /></div></div>
@@ -755,7 +738,12 @@ export default function Admin() {
                     {exams.length === 0 && <option value="">Buat Jadwal Ujian Dulu</option>}
                     {exams.map(ex => (<option key={ex.id} value={String(ex.id)}>{ex.title} (Kelas {ex.target_kelas || 'Semua'})</option>))}
                   </select>
-                  <p className="text-sm text-indigo-800 mt-2">Total Soal Tersimpan: <strong>{questions.length}</strong> butir</p>
+                  <div className="flex flex-wrap items-center gap-3 mt-3">
+                    <p className="text-sm text-indigo-800">Total Soal Tersimpan: <strong>{questions.length}</strong> butir</p>
+                    <span className="inline-flex items-center px-3 py-1 rounded-lg text-xs font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                      Total Skor Bank Soal: {hitungTotalSkorBankSoal(questions, activeExamId)}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -781,7 +769,6 @@ export default function Admin() {
                 <h2 className="text-lg md:text-xl font-bold text-gray-800">{isEditing ? 'Edit Soal Terpilih' : 'Ketik Soal Manual (Teks, Gambar, Rumus)'}</h2>
                 {isEditing && <button type="button" onClick={resetForm} className="text-sm font-bold text-red-500 hover:text-red-700">Batal Edit</button>}
               </div>
-
               <form onSubmit={handleSimpanSoal} className="space-y-6">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
@@ -800,7 +787,6 @@ export default function Admin() {
                     <input type="number" min="1" required className="w-full p-3 border border-indigo-200 rounded-xl focus:border-indigo-500 outline-none text-sm bg-indigo-50 font-bold" value={bobotSoal} onChange={(e) => setBobotSoal(e.target.value)} placeholder="Contoh: 1, 2, atau 5"/>
                   </div>
                 </div>
-
                 <div>
                   <label className="block font-bold mb-2 text-sm text-gray-700">Stimulus / Pertanyaan Inti</label>
                   <div className="border rounded-xl overflow-hidden">
@@ -813,7 +799,6 @@ export default function Admin() {
                     />
                   </div>
                 </div>
-
                 {tipeSoal === 'PG' && (
                   <div className="space-y-3 bg-gray-50 p-4 md:p-5 rounded-xl border border-gray-200">
                     <label className="block font-bold mb-3 text-indigo-900 border-b pb-2 text-sm">Ketik Opsi & Pilih 1 Kunci Jawaban (Bisa copas menurun dari Word)</label>
@@ -826,7 +811,6 @@ export default function Admin() {
                     ))}
                   </div>
                 )}
-
                 {tipeSoal === 'PGK' && (
                   <div className="space-y-3 bg-gray-50 p-4 md:p-5 rounded-xl border border-gray-200">
                     <label className="block font-bold mb-3 text-indigo-900 border-b pb-2 text-sm">Ketik Opsi & Centang Semua Kunci (Maksimal 3)</label>
@@ -841,7 +825,6 @@ export default function Admin() {
                     ))}
                   </div>
                 )}
-
                 {tipeSoal === 'BS' && (
                   <div className="space-y-4 bg-gray-50 p-4 md:p-5 rounded-xl border border-gray-200">
                     <label className="block font-bold mb-3 text-indigo-900 border-b pb-2 text-sm">Ketik 3 Pernyataan & Tentukan Kunci B/S-nya</label>
@@ -857,14 +840,12 @@ export default function Admin() {
                     ))}
                   </div>
                 )}
-
                 {tipeSoal === 'IS' && (
                   <div className="space-y-3 bg-gray-50 p-4 md:p-5 rounded-xl border border-gray-200">
                     <label className="block font-bold mb-2 text-indigo-900 text-sm">Kunci Jawaban Singkat (Pastikan Ejaan Benar)</label>
                     <input required type="text" className="w-full p-2.5 border rounded-lg focus:border-indigo-500 outline-none text-sm" value={kunciIS} onChange={(e) => setKunciIS(e.target.value)} placeholder="Ketik jawaban di sini..."/>
                   </div>
                 )}
-
                 {tipeSoal === 'M' && (
                   <div className="space-y-4 bg-gray-50 p-4 md:p-5 rounded-xl border border-gray-200">
                     <label className="block font-bold mb-3 text-indigo-900 border-b pb-2 text-sm">Ketik Pasangan Jawaban</label>
@@ -879,14 +860,12 @@ export default function Admin() {
                     <button type="button" onClick={() => setPasanganM([...pasanganM, {kiri: '', kanan: ''}])} className="text-sm font-bold text-indigo-600 flex items-center gap-1 hover:text-indigo-800 mt-2"><PlusCircle size={16}/> Tambah Pasangan</button>
                   </div>
                 )}
-
                 {tipeSoal === 'U' && (
                   <div className="space-y-3 bg-gray-50 p-4 md:p-5 rounded-xl border border-gray-200">
                     <label className="block font-bold mb-2 text-indigo-900 text-sm">Panduan/Kunci Jawaban Uraian (Untuk Panduan Korektor)</label>
                     <textarea className="w-full p-2.5 border rounded-lg focus:border-indigo-500 outline-none text-sm min-h-[100px]" value={kunciU} onChange={(e) => setKunciU(e.target.value)} placeholder="Ketik poin-poin penting jawaban..."></textarea>
                   </div>
                 )}
-
                 <div className="flex justify-end pt-4">
                   <button type="submit" className="px-6 py-2.5 bg-indigo-600 text-white font-bold rounded-lg hover:bg-indigo-700 shadow-md transition-colors w-full md:w-auto flex items-center justify-center gap-2">
                     {isEditing ? <><CheckCircle size={18}/> Simpan Perubahan</> : <><PlusCircle size={18}/> Tambah Soal</>}
@@ -896,7 +875,12 @@ export default function Admin() {
             </div>
 
             <div className="bg-white p-5 md:p-6 rounded-2xl shadow-sm border border-gray-200 mt-8">
-              <h2 className="text-lg md:text-xl font-bold mb-4 border-b pb-3 text-gray-800 flex items-center gap-2"><FileText size={20} className="text-indigo-600"/> Daftar Soal ({questions.length})</h2>
+              <div className="flex flex-wrap justify-between items-center gap-2 mb-4 border-b pb-3">
+                <h2 className="text-lg md:text-xl font-bold text-gray-800 flex items-center gap-2"><FileText size={20} className="text-indigo-600"/> Daftar Soal ({questions.length})</h2>
+                <span className="text-xs font-extrabold px-3 py-1 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
+                  Total Skor: {hitungTotalSkorBankSoal(questions, activeExamId)}
+                </span>
+              </div>
               {questions.length === 0 ? (
                 <div className="text-center p-8 bg-gray-50 border border-dashed border-gray-300 rounded-xl"><p className="text-gray-500 font-bold">Belum ada soal pada ujian ini.</p></div>
               ) : (
@@ -915,7 +899,6 @@ export default function Admin() {
                         </div>
                       </div>
                       <div className="prose max-w-none text-sm text-gray-800 mb-3 bg-white p-3 border rounded-lg" dangerouslySetInnerHTML={{ __html: q.content }}></div>
-
                       <div className="bg-green-50 border border-green-200 p-3 rounded-lg text-sm text-green-800 font-medium">
                         <span className="font-bold block mb-1">Kunci Jawaban:</span>
                         {q.type === 'PG' && q.correct_answer}
@@ -945,7 +928,6 @@ export default function Admin() {
         {activeTab === 'siswa' && loggedInUser.role === 'admin' && (
           <div className="max-w-5xl mx-auto space-y-6">
             <div><h2 className="text-2xl font-black text-gray-800">Manajemen Akun Siswa</h2><p className="text-gray-500 font-medium">Kelola data siswa yang akan mengikuti ujian.</p></div>
-
             <div className="bg-white p-5 rounded-2xl shadow-sm border border-gray-200">
               <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
                  <h3 className="text-lg font-bold text-gray-800">{isEditingSiswa ? 'Edit Data Siswa' : 'Tambah Siswa Manual'}</h3>
@@ -969,7 +951,6 @@ export default function Admin() {
                 </div>
               </form>
             </div>
-
             <div className="bg-white p-5 rounded-2xl shadow-sm border border-gray-200">
               <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
                 <div className="flex items-center gap-3">
@@ -1022,7 +1003,6 @@ export default function Admin() {
         {activeTab === 'guru' && loggedInUser.role === 'admin' && (
           <div className="max-w-5xl mx-auto space-y-6">
             <div><h2 className="text-2xl font-black text-gray-800">Manajemen Akun Guru</h2><p className="text-gray-500 font-medium">Kelola akses guru / pengawas.</p></div>
-
             <div className="bg-white p-5 rounded-2xl shadow-sm border border-gray-200">
               <div className="flex justify-between items-center mb-6 border-b pb-3">
                  <h3 className="text-lg font-bold text-gray-800">{isEditingGuru ? 'Edit Data Guru' : 'Tambah Akun Guru'}</h3>
@@ -1050,7 +1030,6 @@ export default function Admin() {
                 </div>
               </form>
             </div>
-
             <div className="bg-white p-5 rounded-2xl shadow-sm border border-gray-200">
               <h3 className="text-lg font-bold text-gray-800 mb-4 border-b pb-3">Daftar Akun Guru</h3>
               <div className="overflow-x-auto">
