@@ -1,9 +1,43 @@
-import { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Clock, AlertTriangle, ZoomIn, ZoomOut, X, LogOut, CheckCircle2, ChevronLeft, ChevronRight, HelpCircle, Grid, Menu } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from './supabaseClient';
 
 const MAX_VIOLATIONS = 4; // 1-3 teguran, ke-4 selesai paksa otomatis
+
+class QuestionErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, errorMessage: '' };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { hasError: true, errorMessage: error?.message || 'Terjadi kesalahan saat menampilkan soal.' };
+  }
+
+  componentDidUpdate(prevProps) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false, errorMessage: '' });
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="bg-red-50 border-2 border-red-300 rounded-xl p-6 max-w-2xl mx-auto my-6 text-center space-y-2">
+          <p className="font-black text-red-700 text-base">Tampilan butir soal ini bermasalah</p>
+          <p className="text-xs font-mono text-red-800 bg-white p-2 rounded border border-red-200">
+            Detail: {this.state.errorMessage}
+          </p>
+          <p className="text-xs text-gray-600">
+            Silakan gunakan tombol <strong>Soal Sebelumnya</strong>, <strong>Daftar Soal</strong>, atau <strong>SELESAI UJIAN</strong> di bawah.
+          </p>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 export default function ExamCBT() {
   const navigate = useNavigate();
@@ -84,6 +118,16 @@ export default function ExamCBT() {
     } catch (_) {}
   };
 
+  const toSafeText = (val) => {
+    if (val === null || val === undefined) return '';
+    if (typeof val === 'string') return val;
+    if (typeof val === 'number' || typeof val === 'boolean') return String(val);
+    if (typeof val === 'object') {
+      return String(val.text ?? val.label ?? val.value ?? val.right ?? val.left ?? JSON.stringify(val));
+    }
+    return String(val);
+  };
+
   const toSafeArray = (val) => {
     if (Array.isArray(val)) return val;
     if (typeof val === 'string') {
@@ -105,7 +149,7 @@ export default function ExamCBT() {
   };
 
   const normalizeQuestion = (q) => {
-    const safeOptions = toSafeArray(q.options);
+    const safeOptions = toSafeArray(q.options).map(toSafeText);
     if (q.type === 'PG' || q.type === 'PGK') {
       return { ...q, options: shuffleArray(safeOptions) };
     }
@@ -113,7 +157,7 @@ export default function ExamCBT() {
       return { ...q, options: safeOptions };
     }
     if (q.type === 'M') {
-      const safeCorrect = toSafeArray(q.correct_answer);
+      const safeCorrect = toSafeArray(q.correct_answer).map(toSafeText);
       return { ...q, options: safeOptions, shuffled_responses: shuffleArray(safeCorrect) };
     }
     return { ...q, options: safeOptions };
@@ -259,7 +303,6 @@ export default function ExamCBT() {
     setIsLoading(false);
   };
 
-  // Simpan instan ke localStorage dengan aman setiap kali ada perubahan
   useEffect(() => {
     if (step !== 'EXAM' || !exam?.id || !user?.id || isFinishingRef.current) return;
     saveLocalDraftSafe(exam.id, {
@@ -273,7 +316,6 @@ export default function ExamCBT() {
     });
   }, [step, exam?.id, user?.id, answers, currentIdx, doubtful, violationCount]);
 
-  // Sinkronisasi cepat (debounce 2 detik) ke Supabase setiap kali siswa menjawab soal
   useEffect(() => {
     if (step !== 'EXAM' || !sessionId || isFinishingRef.current) return;
     const syncTimer = setTimeout(async () => {
@@ -308,21 +350,22 @@ export default function ExamCBT() {
         const isAnsEmptyObj = typeof ans === 'object' && ans !== null && Object.keys(ans).length === 0;
 
         if (ans && !isAnsEmptyArray && !isAnsEmptyObj) {
-          if (q.type === 'PG') { if (ans === q.correct_answer) obtainedScore = maxScore; }
+          if (q.type === 'PG') { if (toSafeText(ans) === toSafeText(q.correct_answer)) obtainedScore = maxScore; }
           else if (q.type === 'PGK') {
-            const ansArray = Array.isArray(ans) ? ans : []; const correctArray = toSafeArray(q.correct_answer);
+            const ansArray = Array.isArray(ans) ? ans.map(toSafeText) : [];
+            const correctArray = toSafeArray(q.correct_answer).map(toSafeText);
             let c = 0, w = 0; ansArray.forEach(val => { if (correctArray.includes(val)) c++; else w++; });
             let ratio = correctArray.length > 0 ? (c - w) / correctArray.length : 0; if (ratio < 0) ratio = 0; obtainedScore = ratio * maxScore;
           }
           else if (q.type === 'BS') {
-            const ansObj = ans || {}; let c = 0; const correctArr = toSafeArray(q.correct_answer);
-            correctArr.forEach((kunci, i) => { if (ansObj[i] === kunci) c++; });
+            const ansObj = ans || {}; let c = 0; const correctArr = toSafeArray(q.correct_answer).map(toSafeText);
+            correctArr.forEach((kunci, i) => { if (toSafeText(ansObj[i]) === kunci) c++; });
             obtainedScore = correctArr.length > 0 ? (c / correctArr.length) * maxScore : 0;
           }
-          else if (q.type === 'IS') { if (String(ans).trim().toLowerCase() === String(q.correct_answer || '').trim().toLowerCase()) obtainedScore = maxScore; }
+          else if (q.type === 'IS') { if (toSafeText(ans).trim().toLowerCase() === toSafeText(q.correct_answer).trim().toLowerCase()) obtainedScore = maxScore; }
           else if (q.type === 'M') {
-            const ansObj = ans || {}; let c = 0; const correctArr = toSafeArray(q.correct_answer);
-            correctArr.forEach((kunci, i) => { if (ansObj[i] === kunci) c++; });
+            const ansObj = ans || {}; let c = 0; const correctArr = toSafeArray(q.correct_answer).map(toSafeText);
+            correctArr.forEach((kunci, i) => { if (toSafeText(ansObj[i]) === kunci) c++; });
             obtainedScore = correctArr.length > 0 ? (c / correctArr.length) * maxScore : 0;
           }
         }
@@ -563,7 +606,8 @@ export default function ExamCBT() {
     );
   }
 
-  const safeOptions = toSafeArray(currentQ?.options);
+  const safeOptions = toSafeArray(currentQ?.options).map(toSafeText);
+  const safeMatchedResponses = toSafeArray(currentQ?.shuffled_responses).map(toSafeText);
 
   // ==== UI: ANBK STYLE ====
   return (
@@ -622,7 +666,7 @@ export default function ExamCBT() {
       <div className="bg-white border-b shadow-sm shrink-0 flex items-center justify-between px-4 py-3">
         <div className="flex items-center gap-3">
            <span className="text-base md:text-xl font-black text-gray-800">Soal Nomor {currentIdx + 1}</span>
-           <span className="hidden md:inline-block text-xs font-bold text-gray-500 bg-gray-100 px-2 py-1 rounded tracking-wider uppercase">{currentQ?.type}</span>
+           <span className="hidden md:inline-block text-xs font-bold text-gray-500 bg-gray-100 px-2 py-1 rounded tracking-wider uppercase">{toSafeText(currentQ?.type)}</span>
         </div>
         <div className="flex items-center gap-2">
            <div className="flex items-center gap-2 bg-gray-100 px-3 py-1.5 md:px-4 md:py-2 rounded-full font-mono font-bold text-sm border"><Clock size={16} className={timeLeft <= 300 ? 'text-red-500 animate-pulse' : 'text-gray-600'} /><span className={timeLeft <= 300 ? 'text-red-600' : 'text-gray-800'}>{formatTime(timeLeft)}</span></div>
@@ -644,87 +688,91 @@ export default function ExamCBT() {
           </div>
         )}
 
-        {currentQ && (
-          <div className="bg-white rounded-xl shadow-sm border min-h-full flex flex-col max-w-6xl mx-auto">
-            <div className="flex flex-col md:flex-row flex-1">
-              <div className={`p-5 md:p-8 ${currentQ.type === 'M' || currentQ.type === 'BS' ? 'w-full md:w-1/2 md:border-r border-gray-200' : 'w-full'}`}>
-                <div className="prose max-w-none text-gray-800 [&_img]:border [&_img]:rounded shadow-sm leading-relaxed" onClick={handleContentClick} dangerouslySetInnerHTML={{ __html: currentQ.content || '' }} />
-              </div>
-              <div className={`p-5 md:p-8 bg-[#fafafa] ${currentQ.type === 'M' || currentQ.type === 'BS' ? 'w-full md:w-1/2' : 'w-full border-t border-gray-200 mt-4 md:mt-0'}`}>
-                <div className="space-y-3">
-                  {currentQ.type === 'PG' && safeOptions.map((opt, i) => (
-                    <label key={i} className="flex items-start p-4 bg-white border-2 border-gray-200 rounded-xl cursor-pointer hover:border-blue-300 has-[:checked]:border-blue-600 has-[:checked]:bg-blue-50 shadow-sm">
-                      <input type="radio" name="pg" className="w-5 h-5 mt-0.5 mr-4 accent-blue-600 shrink-0" checked={answers[currentQ.id] === opt} onChange={() => setAnswers({ ...answers, [currentQ.id]: opt })} />
-                      <span className="font-bold mr-3 text-gray-700">{String.fromCharCode(65 + i)}.</span>
-                      <span className="flex-1 leading-relaxed text-gray-800" onClick={handleContentClick} dangerouslySetInnerHTML={{ __html: opt }}></span>
-                    </label>
-                  ))}
-                  {currentQ.type === 'PGK' && (
-                    <>
-                      <p className="text-xs font-bold text-gray-500 mb-3 bg-gray-200 inline-block px-2 py-1 rounded">Pilih maks 3 jawaban:</p>
-                      {safeOptions.map((opt, i) => {
-                        const isChecked = (Array.isArray(answers[currentQ.id]) ? answers[currentQ.id] : []).includes(opt);
-                        return (
-                          <label key={i} className={`flex items-start p-4 bg-white border-2 rounded-xl cursor-pointer shadow-sm ${isChecked ? 'border-blue-600 bg-blue-50' : 'border-gray-200 hover:border-blue-300'}`}>
-                            <input type="checkbox" className="w-5 h-5 mt-0.5 mr-4 accent-blue-600 shrink-0" checked={isChecked} onChange={(e) => {
-                                const qId = currentQ.id; const currentAns = Array.isArray(answers[qId]) ? answers[qId] : [];
-                                if (e.target.checked) { if (currentAns.length >= 3) return alert('Maks 3!'); setAnswers({ ...answers, [qId]: [...currentAns, opt] }); }
-                                else setAnswers({ ...answers, [qId]: currentAns.filter(x => x !== opt) });
-                              }} />
-                            <span className="font-bold mr-3 text-gray-700">{String.fromCharCode(65 + i)}.</span>
-                            <span className="flex-1 leading-relaxed text-gray-800" onClick={handleContentClick} dangerouslySetInnerHTML={{ __html: opt }}></span>
-                          </label>
-                        );
-                      })}
-                    </>
-                  )}
-                  {currentQ.type === 'BS' && (
-                    <table className="w-full text-sm md:text-base text-left bg-white border rounded-xl overflow-hidden shadow-sm">
-                      <thead className="bg-blue-50 border-b"><tr><th className="p-4 text-blue-900">Pernyataan</th><th className="p-4 text-center w-20">Benar</th><th className="p-4 text-center w-20">Salah</th></tr></thead>
-                      <tbody>
+        <QuestionErrorBoundary resetKey={`${currentIdx}_${currentQ?.id}`}>
+          {currentQ && (
+            <div className="bg-white rounded-xl shadow-sm border min-h-full flex flex-col max-w-6xl mx-auto">
+              <div className="flex flex-col md:flex-row flex-1">
+                <div className={`p-5 md:p-8 ${currentQ.type === 'M' || currentQ.type === 'BS' ? 'w-full md:w-1/2 md:border-r border-gray-200' : 'w-full'}`}>
+                  <div className="prose max-w-none text-gray-800 [&_img]:border [&_img]:rounded shadow-sm leading-relaxed" onClick={handleContentClick} dangerouslySetInnerHTML={{ __html: toSafeText(currentQ.content) }} />
+                </div>
+                <div className={`p-5 md:p-8 bg-[#fafafa] ${currentQ.type === 'M' || currentQ.type === 'BS' ? 'w-full md:w-1/2' : 'w-full border-t border-gray-200 mt-4 md:mt-0'}`}>
+                  <div className="space-y-3">
+                    {currentQ.type === 'PG' && safeOptions.map((opt, i) => (
+                      <label key={i} className="flex items-start p-4 bg-white border-2 border-gray-200 rounded-xl cursor-pointer hover:border-blue-300 has-[:checked]:border-blue-600 has-[:checked]:bg-blue-50 shadow-sm">
+                        <input type="radio" name="pg" className="w-5 h-5 mt-0.5 mr-4 accent-blue-600 shrink-0" checked={toSafeText(answers[currentQ.id]) === opt} onChange={() => setAnswers({ ...answers, [currentQ.id]: opt })} />
+                        <span className="font-bold mr-3 text-gray-700">{String.fromCharCode(65 + i)}.</span>
+                        <span className="flex-1 leading-relaxed text-gray-800" onClick={handleContentClick} dangerouslySetInnerHTML={{ __html: opt }}></span>
+                      </label>
+                    ))}
+                    {currentQ.type === 'PGK' && (
+                      <>
+                        <p className="text-xs font-bold text-gray-500 mb-3 bg-gray-200 inline-block px-2 py-1 rounded">Pilih maks 3 jawaban:</p>
                         {safeOptions.map((opt, i) => {
-                          const ansVal = (answers[currentQ.id] || {})[i];
+                          const isChecked = (Array.isArray(answers[currentQ.id]) ? answers[currentQ.id].map(toSafeText) : []).includes(opt);
                           return (
-                            <tr key={i} className="border-b"><td className="p-4" onClick={handleContentClick} dangerouslySetInnerHTML={{ __html: opt }}></td>
-                              <td className="p-4 text-center"><input type="radio" name={`bs_${i}`} className="w-5 h-5 accent-blue-600" checked={ansVal === 'B'} onChange={() => { const qId = currentQ.id; setAnswers({ ...answers, [qId]: { ...(answers[qId] || {}), [i]: 'B' } }); }} /></td>
-                              <td className="p-4 text-center"><input type="radio" name={`bs_${i}`} className="w-5 h-5 accent-blue-600" checked={ansVal === 'S'} onChange={() => { const qId = currentQ.id; setAnswers({ ...answers, [qId]: { ...(answers[qId] || {}), [i]: 'S' } }); }} /></td>
-                            </tr>
+                            <label key={i} className={`flex items-start p-4 bg-white border-2 rounded-xl cursor-pointer shadow-sm ${isChecked ? 'border-blue-600 bg-blue-50' : 'border-gray-200 hover:border-blue-300'}`}>
+                              <input type="checkbox" className="w-5 h-5 mt-0.5 mr-4 accent-blue-600 shrink-0" checked={isChecked} onChange={(e) => {
+                                  const qId = currentQ.id; const currentAns = Array.isArray(answers[qId]) ? answers[qId] : [];
+                                  if (e.target.checked) { if (currentAns.length >= 3) return alert('Maks 3!'); setAnswers({ ...answers, [qId]: [...currentAns, opt] }); }
+                                  else setAnswers({ ...answers, [qId]: currentAns.filter(x => toSafeText(x) !== opt) });
+                                }} />
+                              <span className="font-bold mr-3 text-gray-700">{String.fromCharCode(65 + i)}.</span>
+                              <span className="flex-1 leading-relaxed text-gray-800" onClick={handleContentClick} dangerouslySetInnerHTML={{ __html: opt }}></span>
+                            </label>
                           );
                         })}
-                      </tbody>
-                    </table>
-                  )}
-                  {currentQ.type === 'IS' && (
-                    <input type="text" placeholder="Ketik jawaban singkat..." className="w-full md:w-1/2 p-4 border-2 border-gray-300 rounded-xl focus:border-blue-600 font-bold text-gray-800 text-lg shadow-sm outline-none" value={answers[currentQ.id] || ''} onChange={(e) => setAnswers({ ...answers, [currentQ.id]: e.target.value })} />
-                  )}
-                  {currentQ.type === 'U' && (
-                    <textarea placeholder="Ketik jawaban uraian..." rows={8} className="w-full p-4 border-2 border-gray-300 rounded-xl focus:border-blue-600 font-medium text-gray-800 shadow-sm outline-none leading-relaxed" value={answers[currentQ.id] || ''} onChange={(e) => setAnswers({ ...answers, [currentQ.id]: e.target.value })} />
-                  )}
-                  {currentQ.type === 'M' && (
-                    <table className="w-full text-sm md:text-base text-left bg-white border rounded-xl overflow-hidden shadow-sm">
-                      <thead className="bg-blue-50 border-b"><tr><th className="p-4 w-1/2 text-blue-900">Pernyataan Kiri</th><th className="p-4 w-1/2 text-blue-900">Pasangan Kanan</th></tr></thead>
-                      <tbody>
-                        {safeOptions.map((premise, i) => {
-                          const ansVal = (answers[currentQ.id] || {})[i] || '';
-                          return (
-                            <tr key={i} className="border-b"><td className="p-4 font-medium">{i + 1}. {premise}</td>
-                              <td className="p-4">
-                                <select className="w-full p-3 border-2 border-gray-300 rounded-lg outline-none font-bold text-blue-900" value={ansVal} onChange={(e) => { const qId = currentQ.id; setAnswers({ ...answers, [qId]: { ...(answers[qId] || {}), [i]: e.target.value } }); }}>
-                                  <option value="">-- Pilih Jawaban --</option>
-                                  {toSafeArray(currentQ.shuffled_responses).map((resp, rIdx) => <option key={rIdx} value={resp}>{resp}</option>)}
-                                </select>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  )}
+                      </>
+                    )}
+                    {currentQ.type === 'BS' && (
+                      <table className="w-full text-sm md:text-base text-left bg-white border rounded-xl overflow-hidden shadow-sm">
+                        <thead className="bg-blue-50 border-b"><tr><th className="p-4 text-blue-900">Pernyataan</th><th className="p-4 text-center w-20">Benar</th><th className="p-4 text-center w-20">Salah</th></tr></thead>
+                        <tbody>
+                          {safeOptions.map((opt, i) => {
+                            const ansObj = (answers[currentQ.id] && typeof answers[currentQ.id] === 'object') ? answers[currentQ.id] : {};
+                            const ansVal = ansObj[i];
+                            return (
+                              <tr key={i} className="border-b"><td className="p-4" onClick={handleContentClick} dangerouslySetInnerHTML={{ __html: opt }}></td>
+                                <td className="p-4 text-center"><input type="radio" name={`bs_${i}`} className="w-5 h-5 accent-blue-600" checked={ansVal === 'B'} onChange={() => { const qId = currentQ.id; setAnswers({ ...answers, [qId]: { ...ansObj, [i]: 'B' } }); }} /></td>
+                                <td className="p-4 text-center"><input type="radio" name={`bs_${i}`} className="w-5 h-5 accent-blue-600" checked={ansVal === 'S'} onChange={() => { const qId = currentQ.id; setAnswers({ ...answers, [qId]: { ...ansObj, [i]: 'S' } }); }} /></td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    )}
+                    {currentQ.type === 'IS' && (
+                      <input type="text" placeholder="Ketik jawaban singkat..." className="w-full md:w-1/2 p-4 border-2 border-gray-300 rounded-xl focus:border-blue-600 font-bold text-gray-800 text-lg shadow-sm outline-none" value={toSafeText(answers[currentQ.id])} onChange={(e) => setAnswers({ ...answers, [currentQ.id]: e.target.value })} />
+                    )}
+                    {currentQ.type === 'U' && (
+                      <textarea placeholder="Ketik jawaban uraian..." rows={8} className="w-full p-4 border-2 border-gray-300 rounded-xl focus:border-blue-600 font-medium text-gray-800 shadow-sm outline-none leading-relaxed" value={toSafeText(answers[currentQ.id])} onChange={(e) => setAnswers({ ...answers, [currentQ.id]: e.target.value })} />
+                    )}
+                    {currentQ.type === 'M' && (
+                      <table className="w-full text-sm md:text-base text-left bg-white border rounded-xl overflow-hidden shadow-sm">
+                        <thead className="bg-blue-50 border-b"><tr><th className="p-4 w-1/2 text-blue-900">Pernyataan Kiri</th><th className="p-4 w-1/2 text-blue-900">Pasangan Kanan</th></tr></thead>
+                        <tbody>
+                          {safeOptions.map((premise, i) => {
+                            const ansObj = (answers[currentQ.id] && typeof answers[currentQ.id] === 'object') ? answers[currentQ.id] : {};
+                            const ansVal = toSafeText(ansObj[i]);
+                            return (
+                              <tr key={i} className="border-b"><td className="p-4 font-medium">{i + 1}. {premise}</td>
+                                <td className="p-4">
+                                  <select className="w-full p-3 border-2 border-gray-300 rounded-lg outline-none font-bold text-blue-900" value={ansVal} onChange={(e) => { const qId = currentQ.id; setAnswers({ ...answers, [qId]: { ...ansObj, [i]: e.target.value } }); }}>
+                                    <option value="">-- Pilih Jawaban --</option>
+                                    {safeMatchedResponses.map((resp, rIdx) => <option key={rIdx} value={resp}>{resp}</option>)}
+                                  </select>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-        )}
+          )}
+        </QuestionErrorBoundary>
       </main>
 
       <footer className="bg-white border-t p-3 md:p-4 shrink-0 shadow-lg z-20">
