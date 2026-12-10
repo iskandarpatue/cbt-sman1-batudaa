@@ -13,6 +13,7 @@ export default function ExamCBT() {
   const [inputToken, setInputToken] = useState('');
   const [exam, setExam] = useState(null);
   const [sessionId, setSessionId] = useState(null);
+  const [hasSavedSession, setHasSavedSession] = useState(false);
 
   const [questions, setQuestions] = useState([]);
   const [currentIdx, setCurrentIdx] = useState(0);
@@ -38,6 +39,8 @@ export default function ExamCBT() {
   const answersRef = useRef(answers);
   const questionsRef = useRef(questions);
   const idxRef = useRef(currentIdx);
+  const timeLeftRef = useRef(timeLeft);
+  const doubtfulRef = useRef(doubtful);
   const violationCountRef = useRef(0);
   const lastViolationAtRef = useRef(0);
   const isFinishingRef = useRef(false);
@@ -47,6 +50,10 @@ export default function ExamCBT() {
   useEffect(() => { answersRef.current = answers; }, [answers]);
   useEffect(() => { questionsRef.current = questions; }, [questions]);
   useEffect(() => { idxRef.current = currentIdx; }, [currentIdx]);
+  useEffect(() => { timeLeftRef.current = timeLeft; }, [timeLeft]);
+  useEffect(() => { doubtfulRef.current = doubtful; }, [doubtful]);
+
+  const getLocalDraftKey = (examId) => `cbt_draft_${user.id}_${examId}`;
 
   const shuffleArray = (array) => {
     let shuffled = [...(array || [])];
@@ -57,7 +64,7 @@ export default function ExamCBT() {
   const cariUjian = async (e) => {
     e.preventDefault(); if (!inputToken) return; setIsLoading(true);
     try {
-      const { data: examData, error: examError } = await supabase.from('exams').select('*').eq('token', inputToken.toUpperCase()).eq('is_active', true).single();
+      const { data: examData, error: examError } = await supabase.from('exams').select('*').eq('token', inputToken.toUpperCase()).eq('is_active', true).maybeSingle();
       if (examError || !examData) { alert('Token tidak valid, kedaluwarsa, atau ujian ditutup!'); setIsLoading(false); return; }
 
       if (examData.schedule_date) {
@@ -68,10 +75,24 @@ export default function ExamCBT() {
         if (now > end) { alert('Waktu ujian telah berakhir!'); setIsLoading(false); return; }
       }
 
-      const { data: resultData } = await supabase.from('exam_results').select('id').eq('user_id', user.id).eq('exam_id', examData.id).single();
+      const { data: resultData } = await supabase.from('exam_results').select('id').eq('user_id', user.id).eq('exam_id', examData.id).maybeSingle();
       if (resultData) { alert('Anda sudah pernah mengerjakan ujian ini.'); setIsLoading(false); return; }
 
-      setExam(examData); setTimeLeft(examData.duration_minutes ? examData.duration_minutes * 60 : 3600); setStep('CHECKLIST');
+      // Cek apakah siswa memiliki sesi pengerjaan sebelumnya yang terputus
+      const localDraft = JSON.parse(localStorage.getItem(getLocalDraftKey(examData.id)) || 'null');
+      const { data: existingSession } = await supabase
+        .from('live_sessions')
+        .select('id, status, draft_answers, remaining_seconds')
+        .eq('user_id', user.id)
+        .eq('exam_id', examData.id)
+        .maybeSingle();
+
+      const hasServerDraft = existingSession && existingSession.status === 'mengerjakan';
+      setHasSavedSession(Boolean(hasServerDraft || localDraft));
+
+      setExam(examData);
+      setTimeLeft(examData.duration_minutes ? examData.duration_minutes * 60 : 3600);
+      setStep('CHECKLIST');
     } catch (err) { alert('Gagal terhubung.'); }
     setIsLoading(false);
   };
@@ -82,25 +103,105 @@ export default function ExamCBT() {
       const { data, error } = await supabase.from('questions').select('*').eq('exam_id', exam.id);
       if (error || !data || data.length === 0) { alert('Gagal memuat soal.'); setStep('DASHBOARD'); setIsLoading(false); return; }
 
-      let shuffledQuestions = shuffleArray(data).map(q => {
-        if (q.type === 'PG' || q.type === 'PGK') return { ...q, options: shuffleArray(q.options) };
-        if (q.type === 'M') return { ...q, shuffled_responses: shuffleArray([...q.correct_answer]) }; return q;
-      });
-      setQuestions(shuffledQuestions);
+      // Ambil cadangan lokal dan cadangan server untuk pemulihan sesi
+      const localDraft = JSON.parse(localStorage.getItem(getLocalDraftKey(exam.id)) || 'null');
+      const { data: serverSession } = await supabase
+        .from('live_sessions')
+        .select('*')
+        .eq('user_id', user.id)
+        .eq('exam_id', exam.id)
+        .maybeSingle();
 
-      // Reset status pelanggaran setiap mulai ujian baru
-      violationCountRef.current = 0;
+      const isResumingServer = serverSession && serverSession.status === 'mengerjakan';
+      const isResuming = Boolean(isResumingServer || localDraft);
+
+      // Pilih data paling lengkap antara localStorage dan server
+      const serverAnswers = (isResumingServer && serverSession.draft_answers) ? serverSession.draft_answers : {};
+      const localAnswers = (localDraft && localDraft.answers) ? localDraft.answers : {};
+      const useLocal = Object.keys(localAnswers).length > Object.keys(serverAnswers).length;
+
+      const restoredAnswers = isResuming ? (useLocal ? localAnswers : serverAnswers) : {};
+      const restoredIdxRaw = isResuming
+        ? (useLocal ? (localDraft.currentIdx ?? 0) : (serverSession?.current_question_index ?? 0))
+        : 0;
+      const defaultDurationSec = exam.duration_minutes ? exam.duration_minutes * 60 : 3600;
+      const candidateTimeLeft = isResuming
+        ? (useLocal ? localDraft.timeLeft : serverSession?.remaining_seconds)
+        : defaultDurationSec;
+      const restoredTimeLeft = (typeof candidateTimeLeft === 'number' && candidateTimeLeft > 0)
+        ? candidateTimeLeft
+        : defaultDurationSec;
+      const restoredDoubtfulArr = isResuming
+        ? (useLocal ? (localDraft.doubtful || []) : (serverSession?.flagged_questions || []))
+        : [];
+      const savedOrder = isResuming
+        ? (useLocal ? (localDraft.questionOrder || []) : (serverSession?.question_order || []))
+        : [];
+      const restoredViolations = isResuming && localDraft?.violationCount
+        ? Number(localDraft.violationCount)
+        : 0;
+
+      // Susun soal sesuai urutan terakhir jika melanjutkan, atau acak jika peserta baru
+      let preparedQuestions = [];
+      if (savedOrder.length > 0) {
+        const qMap = new Map(data.map(q => [String(q.id), q]));
+        const ordered = savedOrder.map(id => qMap.get(String(id))).filter(Boolean);
+        const remaining = data.filter(q => !savedOrder.map(String).includes(String(q.id)));
+        preparedQuestions = [...ordered, ...shuffleArray(remaining)].map(q => {
+          if (q.type === 'PG' || q.type === 'PGK') return { ...q, options: shuffleArray(q.options) };
+          if (q.type === 'M') return { ...q, shuffled_responses: shuffleArray([...q.correct_answer]) };
+          return q;
+        });
+      } else {
+        preparedQuestions = shuffleArray(data).map(q => {
+          if (q.type === 'PG' || q.type === 'PGK') return { ...q, options: shuffleArray(q.options) };
+          if (q.type === 'M') return { ...q, shuffled_responses: shuffleArray([...q.correct_answer]) };
+          return q;
+        });
+      }
+
+      const safeIdx = Math.max(0, Math.min(restoredIdxRaw, preparedQuestions.length - 1));
+      const orderIds = preparedQuestions.map(q => q.id);
+
+      setQuestions(preparedQuestions);
+      setAnswers(restoredAnswers);
+      setCurrentIdx(safeIdx);
+      setTimeLeft(restoredTimeLeft);
+      setDoubtful(new Set(restoredDoubtfulArr));
+
+      // Pulihkan hitungan pelanggaran jika sebelumnya sudah pernah mendapat teguran
+      violationCountRef.current = restoredViolations;
       lastViolationAtRef.current = 0;
       isFinishingRef.current = false;
-      setViolationCount(0);
+      setViolationCount(restoredViolations);
       setWarningModal('');
       setViolationReason('');
 
       const { data: sessionData } = await supabase.from('live_sessions').upsert(
-        { user_id: user.id, exam_id: exam.id, status: 'mengerjakan', current_question_index: 0, last_active: new Date().toISOString() },
+        {
+          user_id: user.id,
+          exam_id: exam.id,
+          status: 'mengerjakan',
+          current_question_index: safeIdx,
+          draft_answers: restoredAnswers,
+          remaining_seconds: restoredTimeLeft,
+          flagged_questions: restoredDoubtfulArr,
+          question_order: orderIds,
+          last_active: new Date().toISOString()
+        },
         { onConflict: 'user_id,exam_id' }
       ).select();
-      if (sessionData) setSessionId(sessionData[0].id);
+      if (sessionData && sessionData[0]) setSessionId(sessionData[0].id);
+
+      localStorage.setItem(getLocalDraftKey(exam.id), JSON.stringify({
+        answers: restoredAnswers,
+        currentIdx: safeIdx,
+        timeLeft: restoredTimeLeft,
+        doubtful: restoredDoubtfulArr,
+        questionOrder: orderIds,
+        violationCount: restoredViolations,
+        updatedAt: Date.now()
+      }));
 
       const elem = document.documentElement;
       if (elem.requestFullscreen) elem.requestFullscreen().catch(()=>{});
@@ -108,6 +209,36 @@ export default function ExamCBT() {
     } catch (err) { alert('Gagal menyiapkan ujian.'); setStep('DASHBOARD'); }
     setIsLoading(false);
   };
+
+  // Simpan instan ke localStorage setiap kali jawaban, nomor soal, ragu-ragu, atau teguran berubah
+  useEffect(() => {
+    if (step !== 'EXAM' || !exam?.id || !user?.id || isFinishingRef.current) return;
+    localStorage.setItem(getLocalDraftKey(exam.id), JSON.stringify({
+      answers,
+      currentIdx,
+      timeLeft: timeLeftRef.current,
+      doubtful: Array.from(doubtful),
+      questionOrder: questionsRef.current.map(q => q.id),
+      violationCount,
+      updatedAt: Date.now()
+    }));
+  }, [step, exam?.id, user?.id, answers, currentIdx, doubtful, violationCount]);
+
+  // Sinkronisasi cepat (debounce 2 detik) ke Supabase setiap kali siswa menjawab soal
+  useEffect(() => {
+    if (step !== 'EXAM' || !sessionId || isFinishingRef.current) return;
+    const syncTimer = setTimeout(async () => {
+      await supabase.from('live_sessions').update({
+        current_question_index: idxRef.current,
+        draft_answers: answersRef.current,
+        remaining_seconds: timeLeftRef.current,
+        flagged_questions: Array.from(doubtfulRef.current),
+        last_active: new Date().toISOString()
+      }).eq('id', sessionId);
+    }, 2000);
+
+    return () => clearTimeout(syncTimer);
+  }, [step, sessionId, answers, currentIdx, doubtful]);
 
   const handleSelesaiUjian = async (isForced = false, reasonText = '') => {
     if (isFinishingRef.current) return;
@@ -152,6 +283,7 @@ export default function ExamCBT() {
 
     await supabase.from('exam_results').insert([{ user_id: user.id, exam_id: exam.id, answers: currentA, score: skorAkhir.toFixed(2) }]);
     if (sessionId) await supabase.from('live_sessions').update({ status: 'selesai', last_active: new Date().toISOString() }).eq('id', sessionId);
+    if (exam?.id) localStorage.removeItem(getLocalDraftKey(exam.id));
     if (document.exitFullscreen && document.fullscreenElement) document.exitFullscreen().catch(()=>{});
 
     setStep('SELESAI'); setIsSubmitting(false);
@@ -165,12 +297,17 @@ export default function ExamCBT() {
     const pingTimer = setInterval(async () => {
       if (sessionId) {
         const { data } = await supabase.from('live_sessions').update({
-          current_question_index: idxRef.current, last_active: new Date().toISOString()
-        }).eq('id', sessionId).select('status').single();
+          current_question_index: idxRef.current,
+          draft_answers: answersRef.current,
+          remaining_seconds: timeLeftRef.current,
+          flagged_questions: Array.from(doubtfulRef.current),
+          last_active: new Date().toISOString()
+        }).eq('id', sessionId).select('status').maybeSingle();
 
         if (data && data.status === 'dikeluarkan') {
            isFinishingRef.current = true;
            alert('PENGUMUMAN PENTING:\nAnda telah dikeluarkan secara paksa dari ruang ujian oleh Pengawas/Guru.');
+           if (exam?.id) localStorage.removeItem(getLocalDraftKey(exam.id));
            await supabase.from('live_sessions').delete().eq('id', sessionId);
            if (document.exitFullscreen && document.fullscreenElement) document.exitFullscreen().catch(()=>{});
            setExam(null); setInputToken(''); setAnswers({}); setSessionId(null); setStep('DASHBOARD');
@@ -228,7 +365,26 @@ export default function ExamCBT() {
     document.addEventListener("webkitfullscreenchange", handleFullscreenChange);
 
     const timerId = setInterval(() => {
-      setTimeLeft((prev) => { if (prev <= 1) { clearInterval(timerId); finishExamFnRef.current?.(true, 'Waktu ujian telah habis.'); return 0; } return prev - 1; });
+      setTimeLeft((prev) => {
+        const nextVal = prev - 1;
+        if (exam?.id && nextVal > 0 && nextVal % 5 === 0) {
+          localStorage.setItem(getLocalDraftKey(exam.id), JSON.stringify({
+            answers: answersRef.current,
+            currentIdx: idxRef.current,
+            timeLeft: nextVal,
+            doubtful: Array.from(doubtfulRef.current),
+            questionOrder: questionsRef.current.map(q => q.id),
+            violationCount: violationCountRef.current,
+            updatedAt: Date.now()
+          }));
+        }
+        if (prev <= 1) {
+          clearInterval(timerId);
+          finishExamFnRef.current?.(true, 'Waktu ujian telah habis.');
+          return 0;
+        }
+        return nextVal;
+      });
     }, 1000);
 
     return () => {
@@ -238,7 +394,7 @@ export default function ExamCBT() {
       document.removeEventListener("webkitfullscreenchange", handleFullscreenChange);
       clearInterval(timerId); clearInterval(pingTimer);
     };
-  }, [step, isSubmitting, sessionId]);
+  }, [step, isSubmitting, sessionId, exam?.id]);
 
   const handleAcknowledgeWarning = () => {
     setWarningModal('');
@@ -327,6 +483,11 @@ export default function ExamCBT() {
             <tr className="border-b"><td className="py-3 font-bold w-1/3">Mata Pelajaran</td><td className="py-3 font-semibold text-blue-900">: {exam.title}</td></tr>
             <tr className="border-b"><td className="py-3 font-bold w-1/3">Waktu Ujian</td><td className="py-3 font-semibold text-blue-900">: {exam.duration_minutes} Menit</td></tr>
           </tbody></table>
+          {hasSavedSession && (
+            <div className="mt-4 p-3 bg-sky-50 border border-sky-200 rounded-lg text-xs font-bold text-sky-900">
+              Ditemukan sesi pengerjaan sebelumnya yang terputus. Jawaban terakhir, nomor soal, dan sisa waktu Anda akan otomatis dilanjutkan.
+            </div>
+          )}
         </div>
         <div className="bg-yellow-50 border border-yellow-200 p-5 md:p-6 rounded-xl w-full max-w-md mb-8 shadow-sm">
           <div className="flex items-center gap-3 mb-4"><AlertTriangle className="text-yellow-600" size={28} /><h3 className="font-bold text-lg text-yellow-800">Persiapan Perangkat</h3></div>
@@ -336,7 +497,9 @@ export default function ExamCBT() {
             <label className="flex items-start gap-3 p-3 bg-white border rounded-lg cursor-pointer"><input type="checkbox" checked={checkFocus} onChange={(e) => setCheckFocus(e.target.checked)} className="w-5 h-5 accent-blue-600" /><span className="text-sm font-medium text-gray-800">Teguran 3x jika pindah layar, pelanggaran ke-4 ujian selesai otomatis.</span></label>
           </div>
         </div>
-        <button onClick={siapkanSoal} disabled={!isReadyToStart || isLoading} className={`w-full max-w-md px-4 py-4 font-black text-white rounded-lg shadow-xl text-lg ${isReadyToStart ? 'bg-blue-600 hover:bg-blue-700' : 'bg-gray-400'}`}>SAYA SIAP MULAI</button>
+        <button onClick={siapkanSoal} disabled={!isReadyToStart || isLoading} className={`w-full max-w-md px-4 py-4 font-black text-white rounded-lg shadow-xl text-lg ${isReadyToStart ? 'bg-blue-600 hover:bg-blue-700' : 'bg-gray-400'}`}>
+          {hasSavedSession ? 'LANJUTKAN UJIAN' : 'SAYA SIAP MULAI'}
+        </button>
       </div>
     );
   }
